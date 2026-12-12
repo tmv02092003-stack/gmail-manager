@@ -170,12 +170,20 @@ struct ContentView: View {
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
             }
+            Button(action: createOneGmailDraft) {
+                Label("TẠO 1 GMAIL", systemImage: "wand.and.stars")
+                    .font(.headline.bold()).frame(maxWidth: .infinity).padding(.vertical, 15)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(queueRunning)
+            Text("Một lần bấm chỉ tạo một hồ sơ nháp, sinh tên gợi ý và mật khẩu, sau đó mở trang đăng ký Google. Bạn tự thực hiện bước gửi đăng ký và xác minh.")
+                .font(.caption2).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Button(action: startQueue) {
-                    Label("BẮT ĐẦU", systemImage: "play.fill")
+                    Label("TIẾP TỤC HỒ SƠ", systemImage: "play.fill")
                         .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(.vertical, 13)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .disabled(queueRunning || pendingQueue.isEmpty)
                 Button(action: stopQueue) {
                     Label("DỪNG", systemImage: "stop.fill")
@@ -198,11 +206,33 @@ struct ContentView: View {
                 Text("\(store.records.filter { $0.status == .verified }.count) hoàn tất")
             }
             .font(.caption).foregroundStyle(.secondary)
-            Text("Ứng dụng sẽ mở trang Google để bạn tự thao tác. Chỉ nhấn hoàn tất sau khi bạn đã đăng ký và xác minh xong; ứng dụng không tự gửi biểu mẫu hoặc xử lý CAPTCHA/OTP thay bạn.")
+            Text("Ứng dụng chỉ chuẩn bị hồ sơ và mở trang Google. Bạn tự gửi biểu mẫu, nhập OTP và xử lý CAPTCHA hoặc yêu cầu bảo mật. Nếu gặp lỗi, đổi trạng thái hồ sơ thành Cần kiểm tra.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(16)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func createOneGmailDraft() {
+        guard !queueRunning else { return }
+        let suffix = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(7).lowercased())
+        let suggestedEmail = "gmail.user\(suffix)@gmail.com"
+        let rawPassword = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let generatedPassword = "Gm!\(rawPassword.prefix(17))9#"
+        let draft = AccountRecord(
+            email: suggestedEmail,
+            password: generatedPassword,
+            phone: "",
+            provider: "Chưa chọn số SMS",
+            otp: "",
+            status: .waiting,
+            note: "Hồ sơ được tạo bằng nút TẠO 1 GMAIL. Email là tên gợi ý, chưa được Google cấp. Mở trang đăng ký và tự hoàn tất các bước xác minh."
+        )
+        store.add(draft)
+        queueRunning = true
+        activeQueueID = draft.id
+        queueMessage = "Đã tạo một hồ sơ nháp. Tên đăng nhập chỉ là gợi ý; hãy kiểm tra khả dụng trên Google và tự hoàn tất xác minh."
+        openGoogleSignup()
     }
 
     private func startQueue() {
