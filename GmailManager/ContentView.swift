@@ -143,8 +143,7 @@ struct ContentView: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.white.opacity(0.16), in: Capsule())
             }
-            Text("Quản lý mọi thứ
-trong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
+            Text("Quản lý mọi thứ\\ntrong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
             Text("Hồ sơ • Trạng thái • Số điện thoại • OTP").font(.subheadline).opacity(0.9)
         }
         .foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
