@@ -71,7 +71,7 @@ struct ContentView: View {
                         Label("Tạo thông tin mới", systemImage: "plus.circle.fill")
                             .font(.headline)
                     }
-                    .listRow 최소Height(48)
+                    .frame(minHeight: 48)
                 }
 
                 Section("Danh sách đã lưu") {
