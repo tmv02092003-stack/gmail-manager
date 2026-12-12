@@ -518,27 +518,106 @@ struct SMSCenterView: View {
     @State private var message = ""
     @State private var selectedAccount: UUID?
     @State private var showNotice = false
+    @State private var demoSessionActive = false
+    @State private var demoSMSReceived = false
+    @State private var demoCode = ""
+    @State private var demoMessage = "Chưa có tin nhắn thử nghiệm."
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Kết nối nhà cung cấp") {
-                    LabeledContent("Nhà cung cấp", value: store.providerName.isEmpty ? "Chưa cấu hình" : store.providerName)
-                    Text("Trung tâm này hiện hỗ trợ ghi nhận OTP do bạn nhận được. Kết nối tự động sẽ được bật sau khi có tài liệu API và thông tin tích hợp chính thức.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("CHẾ ĐỘ SMS THỬ NGHIỆM", systemImage: "testtube.2")
+                                .font(.caption.bold())
+                            Spacer()
+                            Text("MIỄN PHÍ")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.green.opacity(0.12), in: Capsule())
+                        }
+                        Text("Kiểm tra giao diện nhận SMS mà không cần mua số hoặc API Key.")
+                            .font(.subheadline)
+                        Text("Đây chỉ là mô phỏng. Không có số điện thoại thật, không gửi hoặc nhận SMS từ mạng di động và không dùng mã thử nghiệm để xác minh Google.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
-                Section("Ghi nhận SMS / OTP") {
+
+                Section("Phiên số thử nghiệm") {
+                    if demoSessionActive {
+                        LabeledContent("Số thử nghiệm", value: "DEMO-SIM-001")
+                        LabeledContent("Nhà cung cấp", value: "SMS Demo")
+                        LabeledContent("Trạng thái", value: demoSMSReceived ? "Đã có SMS mô phỏng" : "Đang chờ SMS mô phỏng")
+                            .foregroundStyle(demoSMSReceived ? .green : .orange)
+                        if demoSMSReceived {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Tin nhắn thử nghiệm").font(.caption).foregroundStyle(.secondary)
+                                Text(demoMessage).font(.subheadline)
+                                HStack {
+                                    Text("Mã OTP DEMO").font(.caption).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(demoCode).font(.title2.bold().monospacedDigit())
+                                    Button {
+                                        UIPasteboard.general.string = demoCode
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        Button {
+                            demoSMSReceived = true
+                            demoCode = "123456"
+                            demoMessage = "SMS DEMO: Mã kiểm tra giao diện của bạn là 123456. Đây không phải OTP thật."
+                        } label: {
+                            Label("Làm mới SMS thử nghiệm", systemImage: "arrow.clockwise")
+                        }
+                        Button(role: .destructive) {
+                            demoSessionActive = false
+                            demoSMSReceived = false
+                            demoCode = ""
+                            demoMessage = "Chưa có tin nhắn thử nghiệm."
+                        } label: {
+                            Label("Hủy số thử nghiệm", systemImage: "xmark.circle")
+                        }
+                    } else {
+                        Text("Chưa có phiên thử nghiệm. Nhấn nút bên dưới để tạo phiên mô phỏng.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button {
+                            demoSessionActive = true
+                            demoSMSReceived = false
+                            demoCode = ""
+                            demoMessage = "Chưa có tin nhắn thử nghiệm."
+                        } label: {
+                            Label("Lấy số thử nghiệm miễn phí", systemImage: "plus.circle.fill")
+                                .font(.headline)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                Section("Lưu OTP bạn tự nhận được") {
                     Picker("Gắn với tài khoản", selection: $selectedAccount) {
                         Text("Không chọn").tag(Optional<UUID>.none)
-                        ForEach(store.records) { record in Text(record.email).tag(Optional(record.id)) }
+                        ForEach(store.records) { record in
+                            Text(record.email).tag(Optional(record.id))
+                        }
                     }
-                    TextField("Số điện thoại", text: $phone).keyboardType(.phonePad)
+                    TextField("Số điện thoại thật (nếu có)", text: $phone).keyboardType(.phonePad)
                     TextField("Nhà cung cấp", text: $provider)
-                    TextField("Mã OTP nhận được", text: $otp).keyboardType(.numberPad)
+                    TextField("Mã OTP", text: $otp).keyboardType(.numberPad)
                     TextField("Nội dung SMS (tùy chọn)", text: $message, axis: .vertical).lineLimit(2...4)
                     Button("Lưu OTP vào hồ sơ") {
-                        guard let id = selectedAccount, var record = store.records.first(where: { $0.id == id }) else {
-                            showNotice = true; return
+                        guard let id = selectedAccount,
+                              var record = store.records.first(where: { $0.id == id }) else {
+                            showNotice = true
+                            return
                         }
                         record.phone = phone
                         record.provider = provider
@@ -546,18 +625,25 @@ struct SMSCenterView: View {
                         record.status = .waiting
                         record.note = message.isEmpty ? record.note : message
                         store.update(record)
-                        otp = ""; message = ""
+                        otp = ""
+                        message = ""
                     }
                     .disabled(otp.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                Section("Tình trạng") {
-                    Label("Chưa kết nối SMS API", systemImage: "wifi.slash").foregroundStyle(.orange)
-                    Text("Không có số điện thoại thử nghiệm giả hoặc OTP ngẫu nhiên trong bản này. Mã OTP phải đến từ số và dịch vụ bạn có quyền sử dụng.")
+
+                Section("Kết nối API thật") {
+                    Label("Chưa kết nối nhà cung cấp SMS", systemImage: "wifi.slash")
+                        .foregroundStyle(.orange)
+                    Text("Để nhận tin nhắn thật, cần có nhà cung cấp, tài khoản và tài liệu API chính thức. API Key sẽ được lưu ở máy chủ, không nhúng trực tiếp vào IPA.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("SMS & OTP")
-            .alert("Chọn tài khoản trước", isPresented: $showNotice) { Button("Đã hiểu", role: .cancel) {} } message: { Text("Hãy chọn hồ sơ muốn lưu mã OTP.") }
+            .alert("Chọn tài khoản trước", isPresented: $showNotice) {
+                Button("Đã hiểu", role: .cancel) {}
+            } message: {
+                Text("Hãy chọn hồ sơ muốn lưu mã OTP.")
+            }
         }
     }
 }
