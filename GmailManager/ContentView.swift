@@ -43,69 +43,125 @@ struct ContentView: View {
     @State private var otp = ""
     @State private var status = "Đang chuẩn bị"
     @State private var showingForm = false
-    @State private var copied = false
 
     private let statuses = ["Đang chuẩn bị", "Chờ xác minh", "Hoàn tất"]
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("GMAIL MANAGER")
-                            .font(.largeTitle.bold())
-                        Text("Chuẩn bị và quản lý thông tin đăng ký Gmail của bạn.")
-                            .foregroundStyle(.secondary)
-                        Label("Đăng ký và xác minh được thực hiện thủ công trên Google.", systemImage: "hand.raised")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-                    .padding(.vertical, 8)
-                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerCard
 
-                Section {
                     Button {
                         generateDetails()
                         showingForm = true
                     } label: {
-                        Label("Tạo thông tin mới", systemImage: "plus.circle.fill")
-                            .font(.headline)
+                        HStack(spacing: 14) {
+                            Image(systemName: "plus")
+                                .font(.title3.bold())
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.blue, in: RoundedRectangle(cornerRadius: 14))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Tạo thông tin mới")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text("Tạo tên người dùng và mật khẩu gợi ý")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 20))
                     }
-                    .frame(minHeight: 48)
-                }
+                    .buttonStyle(.plain)
 
-                Section("Danh sách đã lưu") {
+                    HStack {
+                        Text("DANH SÁCH ĐÃ LƯU")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(store.records.count) mục")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 2)
+
                     if store.records.isEmpty {
                         VStack(spacing: 10) {
-                            Image(systemName: "person.crop.circle.badge.plus")
-                                .font(.largeTitle)
+                            Image(systemName: "tray")
+                                .font(.system(size: 30))
+                                .foregroundStyle(.tertiary)
+                            Text("Chưa có thông tin")
+                                .font(.headline)
+                            Text("Các thông tin bạn lưu sẽ xuất hiện ở đây.")
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                            Text("Chưa có thông tin").font(.headline)
-                            Text("Nhấn Tạo thông tin mới để bắt đầu.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                        .padding(.vertical, 34)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 20))
                     } else {
                         ForEach(store.records) { record in
                             NavigationLink {
                                 RecordDetailView(record: record)
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(record.username).font(.headline)
-                                    Text(record.status).font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 13) {
+                                    Image(systemName: "envelope.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.blue)
+                                        .frame(width: 44, height: 44)
+                                        .background(Color.blue.opacity(0.10),
+                                                    in: RoundedRectangle(cornerRadius: 13))
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(record.username)
+                                            .font(.headline)
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text(record.status)
+                                            .font(.caption)
+                                            .foregroundStyle(record.status == "Hoàn tất" ? .green : .secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.tertiary)
                                 }
+                                .padding(15)
+                                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                            in: RoundedRectangle(cornerRadius: 18))
                             }
+                            .buttonStyle(.plain)
                         }
                         .onDelete(perform: store.remove)
                     }
+
+                    Text("Dữ liệu được lưu trên thiết bị. Việc đăng ký và xác minh tài khoản được bạn thực hiện trực tiếp trên Google.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Trang chủ")
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("GMAIL MANAGER")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                EditButton()
+                if !store.records.isEmpty {
+                    EditButton()
+                }
             }
             .sheet(isPresented: $showingForm) {
                 NavigationStack {
@@ -148,6 +204,49 @@ struct ContentView: View {
                 }
             }
         }
+        .tint(.blue)
+    }
+
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "envelope.badge.shield.half.filled")
+                    .font(.title2)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 15))
+                Spacer()
+                Text("QUẢN LÝ TÀI KHOẢN")
+                    .font(.caption2.weight(.bold))
+                    .tracking(1)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            Text("GMAIL MANAGER")
+                .font(.system(size: 29, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            Text("Chuẩn bị và quản lý thông tin đăng ký Gmail của bạn trong một nơi.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "hand.raised.fill")
+                Text("Bạn tự đăng ký và xác minh trực tiếp trên Google.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 13))
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(colors: [Color(red: 0.10, green: 0.42, blue: 0.88),
+                                    Color(red: 0.20, green: 0.62, blue: 0.94)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 23)
+        )
     }
 
     private func generateDetails() {
