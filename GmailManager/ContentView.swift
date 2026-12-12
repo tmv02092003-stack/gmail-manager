@@ -43,6 +43,9 @@ struct ContentView: View {
     @State private var otp = ""
     @State private var status = "Đang chuẩn bị"
     @State private var showingForm = false
+    @State private var demoNumber = "Chưa tạo số thử nghiệm"
+    @State private var demoOTP = ""
+    @State private var demoMessage = "Chưa có tin nhắn thử nghiệm."
 
     private let statuses = ["Đang chuẩn bị", "Chờ xác minh", "Hoàn tất"]
 
@@ -166,6 +169,34 @@ struct ContentView: View {
             .sheet(isPresented: $showingForm) {
                 NavigationStack {
                     Form {
+                        Section("SMS thử nghiệm miễn phí") {
+                            Text("Mô phỏng luồng nhận SMS ngay trên thiết bị. Đây không phải số điện thoại thật và không nhận OTP từ Google hoặc game bên ngoài.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            LabeledContent("Số thử nghiệm", value: demoNumber)
+                            LabeledContent("Tin nhắn", value: demoMessage)
+                            if !demoOTP.isEmpty {
+                                LabeledContent("Mã thử nghiệm", value: demoOTP)
+                            }
+                            Button("Tạo dữ liệu thử nghiệm") {
+                                let suffix = String(Int.random(in: 1000...9999))
+                                demoNumber = "DEMO-\\(suffix)"
+                                demoOTP = ""
+                                demoMessage = "Đang chờ tin nhắn mô phỏng…"
+                                phone = demoNumber
+                                provider = "SMS mô phỏng"
+                                otp = ""
+                            }
+                            Button("Mô phỏng SMS đến") {
+                                guard demoNumber != "Chưa tạo số thử nghiệm" else { return }
+                                demoOTP = String(format: "%06d", Int.random(in: 0...999999))
+                                demoMessage = "Tin nhắn thử nghiệm: mã xác nhận DEMO là \\(demoOTP). Không dùng để xác minh dịch vụ thật."
+                                phone = demoNumber
+                                provider = "SMS mô phỏng"
+                                otp = demoOTP
+                            }
+                            .disabled(demoNumber == "Chưa tạo số thử nghiệm")
+                        }
                         Section("Thông tin tài khoản") {
                             TextField("Tên người dùng / email", text: $username)
                                 .textInputAutocapitalization(.never)
