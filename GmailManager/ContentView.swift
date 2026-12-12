@@ -76,8 +76,17 @@ struct ContentView: View {
 
                 Section("Danh sách đã lưu") {
                     if store.records.isEmpty {
-                        ContentUnavailableView("Chưa có thông tin", systemImage: "person.crop.circle.badge.plus",
-                                               description: Text("Nhấn Tạo thông tin mới để bắt đầu."))
+                        VStack(spacing: 10) {
+                            Image(systemName: "person.crop.circle.badge.plus")
+                                .font(.largeTitle)
+                                .foregroundStyle(.secondary)
+                            Text("Chưa có thông tin").font(.headline)
+                            Text("Nhấn Tạo thông tin mới để bắt đầu.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
                     } else {
                         ForEach(store.records) { record in
                             NavigationLink {
