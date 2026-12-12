@@ -510,6 +510,36 @@ struct CopyValueRow: View {
     }
 }
 
+struct FreeSMSCountry: Decodable, Identifiable {
+    let country: Int
+    let country_text: String
+    var id: Int { country }
+}
+
+struct FreeSMSNumber: Decodable, Identifiable {
+    let full_number: String
+    let data_humans: String?
+    var id: String { full_number }
+}
+
+struct FreeSMSMessage: Decodable, Identifiable {
+    let id: Int
+    let text: String
+    let code: String?
+    let created_at: String?
+}
+
+struct FreeSMSInboxResponse: Decodable {
+    let countries: [FreeSMSCountry]?
+    let numbers: [String: FreeSMSNumber]?
+    let messages: FreeSMSMessagePage?
+}
+
+struct FreeSMSMessagePage: Decodable {
+    let data: [FreeSMSMessage]?
+    let number: String?
+}
+
 struct SMSCenterView: View {
     @ObservedObject var store: AccountStore
     @State private var phone = ""
@@ -522,6 +552,68 @@ struct SMSCenterView: View {
     @State private var demoSMSReceived = false
     @State private var demoCode = ""
     @State private var demoMessage = "Chưa có tin nhắn thử nghiệm."
+    @State private var freeCountries: [FreeSMSCountry] = []
+    @State private var freeNumbers: [FreeSMSNumber] = []
+    @State private var selectedCountryCode = 44
+    @State private var selectedFreeNumber = ""
+    @State private var freeMessages: [FreeSMSMessage] = []
+    @State private var freeSMSStatus = "Chưa tải danh sách số công khai."
+    @State private var freeSMSLoading = false
+
+
+    @MainActor
+    private func loadFreeNumbers() async {
+        guard !freeSMSLoading else { return }
+        freeSMSLoading = true
+        defer { freeSMSLoading = false }
+        var components = URLComponents(string: "https://onlinesim.io/api/getFreeList")!
+        components.queryItems = [
+            URLQueryItem(name: "country", value: String(selectedCountryCode)),
+            URLQueryItem(name: "lang", value: "en")
+        ]
+        do {
+            let (data, response) = try await URLSession.shared.data(from: components.url!)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                freeSMSStatus = "Máy chủ SMS trả về lỗi."
+                return
+            }
+            let result = try JSONDecoder().decode(FreeSMSInboxResponse.self, from: data)
+            freeCountries = result.countries ?? []
+            freeNumbers = (result.numbers ?? [:]).values.sorted { $0.full_number < $1.full_number }
+            if let first = freeNumbers.first, selectedFreeNumber.isEmpty || !freeNumbers.contains(where: { $0.full_number == selectedFreeNumber }) {
+                selectedFreeNumber = first.full_number
+                freeMessages = result.messages?.data ?? []
+            }
+            freeSMSStatus = freeNumbers.isEmpty ? "Hiện không có số miễn phí ở quốc gia này." : "Đã tải \(freeNumbers.count) số công khai."
+        } catch {
+            freeSMSStatus = "Không tải được dữ liệu: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func loadFreeMessages() async {
+        guard !freeSMSLoading, !selectedFreeNumber.isEmpty else { return }
+        freeSMSLoading = true
+        defer { freeSMSLoading = false }
+        var components = URLComponents(string: "https://onlinesim.io/api/getFreeList")!
+        components.queryItems = [
+            URLQueryItem(name: "country", value: String(selectedCountryCode)),
+            URLQueryItem(name: "number", value: selectedFreeNumber),
+            URLQueryItem(name: "lang", value: "en")
+        ]
+        do {
+            let (data, response) = try await URLSession.shared.data(from: components.url!)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                freeSMSStatus = "Không tải được hộp thư SMS."
+                return
+            }
+            let result = try JSONDecoder().decode(FreeSMSInboxResponse.self, from: data)
+            freeMessages = result.messages?.data ?? []
+            freeSMSStatus = "Đã cập nhật hộp thư của \(selectedFreeNumber)."
+        } catch {
+            freeSMSStatus = "Lỗi tải SMS: \(error.localizedDescription)"
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -600,6 +692,68 @@ struct SMSCenterView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                }
+
+                Section("Hộp thư SMS công khai miễn phí") {
+                    Text("Số dùng chung từ OnlineSim. Tin nhắn công khai có thể được mọi người xem; dịch vụ đích có thể từ chối số. Chỉ dùng để thử nghiệm ứng dụng của bạn, không dùng cho tài khoản cá nhân hoặc thông tin nhạy cảm.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !freeCountries.isEmpty {
+                        Picker("Quốc gia", selection: $selectedCountryCode) {
+                            ForEach(freeCountries) { country in
+                                Text("\(country.country_text) (+\(country.country))").tag(country.country)
+                            }
+                        }
+                        .onChange(of: selectedCountryCode) { _ in
+                            Task { await loadFreeNumbers() }
+                        }
+                    }
+                    if !freeNumbers.isEmpty {
+                        Picker("Số công khai", selection: $selectedFreeNumber) {
+                            ForEach(freeNumbers) { number in
+                                Text(number.full_number).tag(number.full_number)
+                            }
+                        }
+                        .onChange(of: selectedFreeNumber) { _ in
+                            Task { await loadFreeMessages() }
+                        }
+                    }
+                    Text(freeSMSStatus).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button {
+                            Task { await loadFreeNumbers() }
+                        } label: {
+                            Label("Tải số miễn phí", systemImage: "phone.badge.plus")
+                        }
+                        .disabled(freeSMSLoading)
+                        Spacer()
+                        Button {
+                            Task { await loadFreeMessages() }
+                        } label: {
+                            Label("Làm mới SMS", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(freeSMSLoading || selectedFreeNumber.isEmpty)
+                    }
+                    if !freeMessages.isEmpty {
+                        ForEach(freeMessages) { sms in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(sms.text).font(.subheadline)
+                                HStack {
+                                    if let code = sms.code, !code.isEmpty {
+                                        Text("Mã: \(code)").font(.headline.monospacedDigit())
+                                    }
+                                    Spacer()
+                                    if let date = sms.created_at {
+                                        Text(date).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    } else {
+                        Text("Chưa có tin nhắn công khai cho số đã chọn.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Link("Mở OnlineSim", destination: URL(string: "https://onlinesim.io/")!)
                 }
 
                 Section("Lưu OTP bạn tự nhận được") {
