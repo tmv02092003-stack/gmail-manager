@@ -76,6 +76,18 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @State private var showingAdd = false
     @State private var search = ""
+    @State private var queueRunning = false
+    @State private var activeQueueID: UUID?
+    @State private var queueMessage = "Sẵn sàng xử lý hồ sơ theo hàng đợi."
+
+    private var pendingQueue: [AccountRecord] {
+        store.records.filter { $0.status == .planned || $0.status == .waiting }
+    }
+
+    private var activeQueueRecord: AccountRecord? {
+        guard let id = activeQueueID else { return nil }
+        return store.records.first { $0.id == id }
+    }
 
     private var filtered: [AccountRecord] {
         guard !search.isEmpty else { return store.records }
@@ -110,6 +122,7 @@ struct ContentView: View {
                         MetricCard(title: "Đang chờ", value: "\(store.records.filter { $0.status == .waiting }.count)", icon: "clock.fill", tint: .orange)
                         MetricCard(title: "Cần kiểm tra", value: "\(store.records.filter { $0.status == .issue }.count)", icon: "exclamationmark.triangle.fill", tint: .red)
                     }
+                    queuePanel
                     HStack {
                         Text("Thao tác nhanh").font(.headline)
                         Spacer()
@@ -132,6 +145,114 @@ struct ContentView: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("GMAIL MANAGER")
         }
+    }
+
+    private var queuePanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("HÀNG ĐỢI HỒ SƠ", systemImage: "arrow.trianglehead.2.clockwise")
+                    .font(.headline)
+                Spacer()
+                Text(queueRunning ? "ĐANG CHẠY" : "ĐANG DỪNG")
+                    .font(.caption2.bold())
+                    .foregroundStyle(queueRunning ? .green : .secondary)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background((queueRunning ? Color.green : Color.secondary).opacity(0.12), in: Capsule())
+            }
+            Text(queueMessage).font(.subheadline).foregroundStyle(.secondary)
+            if let record = activeQueueRecord {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hồ sơ hiện tại").font(.caption).foregroundStyle(.secondary)
+                    Text(record.email).font(.headline).lineLimit(1)
+                    Text("Trạng thái: \(record.status.rawValue)")
+                        .font(.caption).foregroundStyle(record.status.color)
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            }
+            HStack(spacing: 10) {
+                Button(action: startQueue) {
+                    Label("BẮT ĐẦU", systemImage: "play.fill")
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(.vertical, 13)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(queueRunning || pendingQueue.isEmpty)
+                Button(action: stopQueue) {
+                    Label("DỪNG", systemImage: "stop.fill")
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(.vertical, 13)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!queueRunning)
+            }
+            if queueRunning {
+                Button(action: completeCurrentAndContinue) {
+                    Label("Đã hoàn tất bước này – hồ sơ tiếp theo", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.green)
+            }
+            HStack {
+                Label("\(pendingQueue.count) hồ sơ đang chờ", systemImage: "list.number")
+                Spacer()
+                Text("\(store.records.filter { $0.status == .verified }.count) hoàn tất")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            Text("Ứng dụng sẽ mở trang Google để bạn tự thao tác. Chỉ nhấn hoàn tất sau khi bạn đã đăng ký và xác minh xong; ứng dụng không tự gửi biểu mẫu hoặc xử lý CAPTCHA/OTP thay bạn.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func startQueue() {
+        guard !queueRunning else { return }
+        let next = store.records.first { $0.status == .waiting } ?? store.records.first { $0.status == .planned }
+        guard let record = next else {
+            queueMessage = "Không còn hồ sơ trong hàng đợi."
+            return
+        }
+        queueRunning = true
+        activeQueueID = record.id
+        if record.status == .planned {
+            var updated = record
+            updated.status = .waiting
+            store.update(updated)
+        }
+        queueMessage = "Đang xử lý hồ sơ đầu tiên. Hãy hoàn tất các bước trên trang Google."
+        openGoogleSignup()
+    }
+
+    private func stopQueue() {
+        queueRunning = false
+        queueMessage = "Đã dừng hàng đợi. Hồ sơ hiện tại được giữ nguyên để tiếp tục sau."
+    }
+
+    private func completeCurrentAndContinue() {
+        guard queueRunning, let id = activeQueueID,
+              let current = store.records.first(where: { $0.id == id }) else { return }
+        var completed = current
+        completed.status = .verified
+        store.update(completed)
+
+        let next = store.records.first { $0.status == .planned }
+        guard let next else {
+            queueRunning = false
+            activeQueueID = nil
+            queueMessage = "Đã xử lý hết hàng đợi."
+            return
+        }
+        var waiting = next
+        waiting.status = .waiting
+        store.update(waiting)
+        activeQueueID = waiting.id
+        queueMessage = "Đã ghi nhận hồ sơ trước. Đang chuyển sang hồ sơ tiếp theo."
+        openGoogleSignup()
+    }
+
+    private func openGoogleSignup() {
+        guard let url = URL(string: "https://accounts.google.com/signup") else { return }
+        UIApplication.shared.open(url)
     }
 
     private var hero: some View {
