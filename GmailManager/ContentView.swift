@@ -3,340 +3,424 @@ import UIKit
 
 struct AccountRecord: Identifiable, Codable {
     var id = UUID()
-    var username: String
+    var email: String
     var password: String
     var phone: String
     var provider: String
     var otp: String
-    var status: String
+    var status: AccountStatus
+    var note: String
     var createdAt = Date()
+    var updatedAt = Date()
+}
+
+enum AccountStatus: String, Codable, CaseIterable, Identifiable {
+    case planned = "Chưa bắt đầu"
+    case waiting = "Chờ xác minh"
+    case verified = "Đã xác minh"
+    case issue = "Cần kiểm tra"
+    var id: String { rawValue }
+    var color: Color {
+        switch self {
+        case .planned: return .secondary
+        case .waiting: return .orange
+        case .verified: return .green
+        case .issue: return .red
+        }
+    }
 }
 
 @MainActor
 final class AccountStore: ObservableObject {
-    @Published var records: [AccountRecord] = [] {
-        didSet { save() }
-    }
-    private let key = "gmail_manager_records"
+    @Published var records: [AccountRecord] = [] { didSet { save() } }
+    @Published var providerName = UserDefaults.standard.string(forKey: "providerName") ?? ""
+    @Published var providerWebsite = UserDefaults.standard.string(forKey: "providerWebsite") ?? ""
+    @Published var providerNote = UserDefaults.standard.string(forKey: "providerNote") ?? ""
+    private let storageKey = "gmail_manager_records_v2"
 
     init() {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([AccountRecord].self, from: data) else { return }
-        records = decoded
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let saved = try? JSONDecoder().decode([AccountRecord].self, from: data) {
+            records = saved
+        }
     }
-
     func add(_ record: AccountRecord) { records.insert(record, at: 0) }
-    func remove(at offsets: IndexSet) { records.remove(atOffsets: offsets) }
-
+    func update(_ record: AccountRecord) {
+        guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
+        var changed = record
+        changed.updatedAt = Date()
+        records[index] = changed
+    }
+    func delete(_ record: AccountRecord) { records.removeAll { $0.id == record.id } }
+    func saveProvider() {
+        UserDefaults.standard.set(providerName, forKey: "providerName")
+        UserDefaults.standard.set(providerWebsite, forKey: "providerWebsite")
+        UserDefaults.standard.set(providerNote, forKey: "providerNote")
+    }
     private func save() {
         guard let data = try? JSONEncoder().encode(records) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+    var csv: String {
+        let rows = records.map {
+            [ $0.email, $0.phone, $0.provider, $0.status.rawValue, $0.note ]
+                .map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+                .joined(separator: ",")
+        }
+        return (["Email,Phone,Provider,Status,Note"] + rows).joined(separator: "\n")
     }
 }
 
 struct ContentView: View {
     @StateObject private var store = AccountStore()
-    @State private var username = ""
+    @State private var selectedTab = 0
+    @State private var showingAdd = false
+    @State private var search = ""
+
+    private var filtered: [AccountRecord] {
+        guard !search.isEmpty else { return store.records }
+        return store.records.filter {
+            $0.email.localizedCaseInsensitiveContains(search) ||
+            $0.phone.localizedCaseInsensitiveContains(search) ||
+            $0.provider.localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            dashboard.tag(0).tabItem { Label("Tổng quan", systemImage: "square.grid.2x2.fill") }
+            accounts.tag(1).tabItem { Label("Tài khoản", systemImage: "person.crop.rectangle.stack") }
+            SMSCenterView(store: store).tag(2).tabItem { Label("SMS / OTP", systemImage: "message.badge.filled.fill") }
+            settings.tag(3).tabItem { Label("Cài đặt", systemImage: "gearshape.fill") }
+        }
+        .tint(.blue)
+        .sheet(isPresented: $showingAdd) {
+            AccountEditorView { store.add($0) }
+        }
+    }
+
+    private var dashboard: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    hero
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        MetricCard(title: "Tổng hồ sơ", value: "\(store.records.count)", icon: "person.3.fill", tint: .blue)
+                        MetricCard(title: "Đã xác minh", value: "\(store.records.filter { $0.status == .verified }.count)", icon: "checkmark.seal.fill", tint: .green)
+                        MetricCard(title: "Đang chờ", value: "\(store.records.filter { $0.status == .waiting }.count)", icon: "clock.fill", tint: .orange)
+                        MetricCard(title: "Cần kiểm tra", value: "\(store.records.filter { $0.status == .issue }.count)", icon: "exclamationmark.triangle.fill", tint: .red)
+                    }
+                    HStack {
+                        Text("Thao tác nhanh").font(.headline)
+                        Spacer()
+                    }
+                    HStack(spacing: 12) {
+                        QuickAction(title: "Thêm hồ sơ", icon: "plus.circle.fill") { showingAdd = true }
+                        QuickAction(title: "Mở Gmail", icon: "envelope.fill") { openGmail() }
+                        QuickAction(title: "Trung tâm OTP", icon: "message.fill") { selectedTab = 2 }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Lưu ý bảo mật", systemImage: "lock.shield.fill").font(.headline)
+                        Text("Ứng dụng lưu hồ sơ trên thiết bị. Không gửi mật khẩu hoặc mã xác minh cho người khác. Việc đăng ký và xác minh phải tuân thủ quy định của Google và nhà cung cấp số.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                }
+                .padding(16).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("GMAIL MANAGER")
+        }
+    }
+
+    private var hero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "envelope.badge.shield.half.filled").font(.system(size: 28))
+                Spacer()
+                Text("PERSONAL TOOL").font(.caption2.bold()).tracking(1.2)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.white.opacity(0.16), in: Capsule())
+            }
+            Text("Quản lý mọi thứ
+trong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
+            Text("Hồ sơ • Trạng thái • Số điện thoại • OTP").font(.subheadline).opacity(0.9)
+        }
+        .foregroundStyle(.white).padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [Color(red: 0.08, green: 0.30, blue: 0.72), Color(red: 0.12, green: 0.58, blue: 0.91)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var accounts: some View {
+        NavigationStack {
+            List {
+                if filtered.isEmpty {
+                    ContentUnavailableView("Chưa có hồ sơ", systemImage: "tray", description: Text("Nhấn dấu + để thêm hồ sơ tài khoản."))
+                } else {
+                    ForEach(filtered) { record in
+                        NavigationLink {
+                            AccountDetailView(record: record) { store.update($0) } onDelete: { store.delete(record) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "envelope.fill").foregroundStyle(.blue)
+                                    .frame(width: 42, height: 42).background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(record.email).font(.headline).lineLimit(1)
+                                    Text(record.phone.isEmpty ? "Chưa có số điện thoại" : record.phone).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(record.status.rawValue).font(.caption2.bold()).foregroundStyle(record.status.color)
+                            }.padding(.vertical, 4)
+                        }
+                    }.onDelete { offsets in
+                        let ids = offsets.map { filtered[$0].id }
+                        store.records.removeAll { ids.contains($0.id) }
+                    }
+                }
+            }
+            .searchable(text: $search, prompt: "Tìm email, số điện thoại...")
+            .navigationTitle("Tài khoản")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button { showingAdd = true } label: { Image(systemName: "plus") } }
+                ToolbarItem(placement: .topBarLeading) {
+                    ShareLink(item: store.csv) { Image(systemName: "square.and.arrow.up") }
+                        .disabled(store.records.isEmpty)
+                }
+            }
+        }
+    }
+
+    private var settings: some View {
+        NavigationStack {
+            Form {
+                Section("Nhà cung cấp SMS") {
+                    TextField("Tên nhà cung cấp", text: $store.providerName)
+                    TextField("Website / trang API", text: $store.providerWebsite)
+                        .textInputAutocapitalization(.never).keyboardType(.URL)
+                    TextField("Ghi chú tích hợp", text: $store.providerNote, axis: .vertical).lineLimit(2...5)
+                    Button("Lưu cấu hình") { store.saveProvider() }
+                }
+                Section("Tích hợp thực tế") {
+                    Label("Chưa kết nối API nhận SMS", systemImage: "info.circle.fill").foregroundStyle(.orange)
+                    Text("Mỗi nhà cung cấp có API, cách xác thực và định dạng tin nhắn khác nhau. Cần tài liệu API chính thức và tài khoản được cấp quyền để hoàn tất kết nối nhận OTP tự động.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if !store.providerWebsite.isEmpty, let url = URL(string: store.providerWebsite), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                        Link("Mở website nhà cung cấp", destination: url)
+                    }
+                }
+                Section("Ứng dụng") {
+                    LabeledContent("Phiên bản", value: "1.0")
+                    LabeledContent("Lưu trữ", value: "Trên thiết bị")
+                    Button("Mở Gmail", systemImage: "envelope") { openGmail() }
+                    Button("Xóa toàn bộ hồ sơ", role: .destructive) { store.records = [] }
+                }
+            }
+            .navigationTitle("Cài đặt")
+        }
+    }
+
+    private func openGmail() {
+        guard let url = URL(string: "https://accounts.google.com/") else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+struct MetricCard: View {
+    let title: String; let value: String; let icon: String; let tint: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: icon).font(.title3).foregroundStyle(tint)
+            Text(value).font(.system(size: 27, weight: .bold, design: .rounded))
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(15)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 17))
+    }
+}
+
+struct QuickAction: View {
+    let title: String; let icon: String; let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.title2)
+                Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity).padding(.vertical, 14)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 15))
+        }.buttonStyle(.plain)
+    }
+}
+
+struct AccountEditorView: View {
+    var onSave: (AccountRecord) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
     @State private var password = ""
     @State private var phone = ""
     @State private var provider = ""
     @State private var otp = ""
-    @State private var status = "Đang chuẩn bị"
-    @State private var showingForm = false
-    @State private var demoNumber = "Chưa tạo số thử nghiệm"
-    @State private var demoOTP = ""
-    @State private var demoMessage = "Chưa có tin nhắn thử nghiệm."
-
-    private let statuses = ["Đang chuẩn bị", "Chờ xác minh", "Hoàn tất"]
+    @State private var status: AccountStatus = .planned
+    @State private var note = ""
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    headerCard
-
-                    Button {
-                        generateDetails()
-                        showingForm = true
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "plus")
-                                .font(.title3.bold())
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(Color.blue, in: RoundedRectangle(cornerRadius: 14))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Tạo thông tin mới")
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                Text("Tạo tên người dùng và mật khẩu gợi ý")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.bold())
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 20))
-                    }
-                    .buttonStyle(.plain)
-
-                    HStack {
-                        Text("DANH SÁCH ĐÃ LƯU")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(store.records.count) mục")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 2)
-
-                    if store.records.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "tray")
-                                .font(.system(size: 30))
-                                .foregroundStyle(.tertiary)
-                            Text("Chưa có thông tin")
-                                .font(.headline)
-                            Text("Các thông tin bạn lưu sẽ xuất hiện ở đây.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 34)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 20))
-                    } else {
-                        ForEach(store.records) { record in
-                            NavigationLink {
-                                RecordDetailView(record: record)
-                            } label: {
-                                HStack(spacing: 13) {
-                                    Image(systemName: "envelope.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.blue)
-                                        .frame(width: 44, height: 44)
-                                        .background(Color.blue.opacity(0.10),
-                                                    in: RoundedRectangle(cornerRadius: 13))
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(record.username)
-                                            .font(.headline)
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(1)
-                                        Text(record.status)
-                                            .font(.caption)
-                                            .foregroundStyle(record.status == "Hoàn tất" ? .green : .secondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .padding(15)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground),
-                                            in: RoundedRectangle(cornerRadius: 18))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .onDelete(perform: store.remove)
-                    }
-
-                    Text("Dữ liệu được lưu trên thiết bị. Việc đăng ký và xác minh tài khoản được bạn thực hiện trực tiếp trên Google.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+            Form {
+                Section("Thông tin đăng nhập") {
+                    TextField("Email / tên tài khoản", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
+                    SecureField("Mật khẩu (nếu cần lưu)", text: $password)
+                    Text("Mật khẩu đang được lưu trong dữ liệu ứng dụng trên thiết bị. Không dùng lại mật khẩu quan trọng.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 28)
-                .frame(maxWidth: 680)
-                .frame(maxWidth: .infinity)
+                Section("Thông tin xác minh") {
+                    TextField("Số điện thoại", text: $phone).keyboardType(.phonePad)
+                    TextField("Nhà cung cấp số", text: $provider)
+                    TextField("OTP (nhập thủ công)", text: $otp).keyboardType(.numberPad)
+                    Picker("Trạng thái", selection: $status) {
+                        ForEach(AccountStatus.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                }
+                Section("Ghi chú") { TextField("Ghi chú thêm", text: $note, axis: .vertical).lineLimit(2...5) }
+                Section {
+                    Button("Tạo hồ sơ") {
+                        onSave(AccountRecord(email: email.trimmingCharacters(in: .whitespacesAndNewlines), password: password, phone: phone, provider: provider, otp: otp, status: status, note: note))
+                        dismiss()
+                    }.disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("GMAIL MANAGER")
+            .navigationTitle("Thêm tài khoản")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !store.records.isEmpty {
-                    EditButton()
-                }
-            }
-            .sheet(isPresented: $showingForm) {
-                NavigationStack {
-                    Form {
-                        Section("SMS thử nghiệm miễn phí") {
-                            Text("Mô phỏng luồng nhận SMS ngay trên thiết bị. Đây không phải số điện thoại thật và không nhận OTP từ Google hoặc game bên ngoài.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            LabeledContent("Số thử nghiệm", value: demoNumber)
-                            LabeledContent("Tin nhắn", value: demoMessage)
-                            if !demoOTP.isEmpty {
-                                LabeledContent("Mã thử nghiệm", value: demoOTP)
-                            }
-                            Button("Tạo dữ liệu thử nghiệm") {
-                                let suffix = String(Int.random(in: 1000...9999))
-                                demoNumber = "DEMO-\\(suffix)"
-                                demoOTP = ""
-                                demoMessage = "Đang chờ tin nhắn mô phỏng…"
-                                phone = demoNumber
-                                provider = "SMS mô phỏng"
-                                otp = ""
-                            }
-                            Button("Mô phỏng SMS đến") {
-                                guard demoNumber != "Chưa tạo số thử nghiệm" else { return }
-                                demoOTP = String(format: "%06d", Int.random(in: 0...999999))
-                                demoMessage = "Tin nhắn thử nghiệm: mã xác nhận DEMO là \\(demoOTP). Không dùng để xác minh dịch vụ thật."
-                                phone = demoNumber
-                                provider = "SMS mô phỏng"
-                                otp = demoOTP
-                            }
-                            .disabled(demoNumber == "Chưa tạo số thử nghiệm")
-                        }
-                        Section("Thông tin tài khoản") {
-                            TextField("Tên người dùng / email", text: $username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            SecureField("Mật khẩu gợi ý", text: $password)
-                            Button("Tạo tên và mật khẩu gợi ý") { generateDetails() }
-                        }
-                        Section("Xác minh (nhập thủ công)") {
-                            TextField("Số điện thoại", text: $phone)
-                                .keyboardType(.phonePad)
-                            TextField("Nhà cung cấp số (nếu có)", text: $provider)
-                            TextField("Mã OTP nhận được", text: $otp)
-                                .keyboardType(.numberPad)
-                            Picker("Trạng thái", selection: $status) {
-                                ForEach(statuses, id: \.self) { Text($0) }
-                            }
-                        }
-                        Section {
-                            Button {
-                                store.add(AccountRecord(username: username, password: password,
-                                                        phone: phone, provider: provider, otp: otp, status: status))
-                                showingForm = false
-                            } label: {
-                                Text("Lưu thông tin").frame(maxWidth: .infinity)
-                            }
-                            .disabled(username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
-                        }
-                    }
-                    .navigationTitle("Thông tin mới")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Đóng") { showingForm = false }
-                        }
-                    }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Hủy") { dismiss() } } }
         }
-        .tint(.blue)
-    }
-
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Image(systemName: "envelope.badge.shield.half.filled")
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 15))
-                Spacer()
-                Text("QUẢN LÝ TÀI KHOẢN")
-                    .font(.caption2.weight(.bold))
-                    .tracking(1)
-                    .foregroundStyle(.white.opacity(0.85))
-            }
-            Text("GMAIL MANAGER")
-                .font(.system(size: 29, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-            Text("Chuẩn bị và quản lý thông tin đăng ký Gmail của bạn trong một nơi.")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.9))
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 9) {
-                Image(systemName: "hand.raised.fill")
-                Text("Bạn tự đăng ký và xác minh trực tiếp trên Google.")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(.white)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 13))
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [Color(red: 0.10, green: 0.42, blue: 0.88),
-                                    Color(red: 0.20, green: 0.62, blue: 0.94)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 23)
-        )
-    }
-
-    private func generateDetails() {
-        let words = ["sky", "river", "maple", "bright", "cloud", "stone", "ocean", "mint"]
-        username = "\(words.randomElement()!)\(words.randomElement()!)\(Int.random(in: 100...9999))"
-        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%")
-        password = String((0..<18).compactMap { _ in alphabet.randomElement() })
     }
 }
 
-struct RecordDetailView: View {
-    let record: AccountRecord
+struct AccountDetailView: View {
+    @State var record: AccountRecord
+    var onUpdate: (AccountRecord) -> Void
+    var onDelete: () -> Void
+    @State private var editing = false
+    @State private var revealPassword = false
 
     var body: some View {
         Form {
             Section("Tài khoản") {
-                CopyRow(title: "Tên người dùng", value: record.username)
-                CopyRow(title: "Mật khẩu", value: record.password, sensitive: true)
+                CopyValueRow(title: "Email", value: record.email)
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Mật khẩu").font(.caption).foregroundStyle(.secondary)
+                        Text(revealPassword ? record.password : String(repeating: "•", count: min(record.password.count, 16)))
+                    }
+                    Spacer()
+                    Button(revealPassword ? "Ẩn" : "Hiện") { revealPassword.toggle() }
+                    Button { UIPasteboard.general.string = record.password } label: { Image(systemName: "doc.on.doc") }.disabled(record.password.isEmpty)
+                }
             }
-            Section("Xác minh") {
-                CopyRow(title: "Số điện thoại", value: record.phone)
-                CopyRow(title: "Nhà cung cấp", value: record.provider)
-                CopyRow(title: "OTP", value: record.otp, sensitive: true)
-                LabeledContent("Trạng thái", value: record.status)
+            Section("Số điện thoại và OTP") {
+                CopyValueRow(title: "Số điện thoại", value: record.phone)
+                CopyValueRow(title: "Nhà cung cấp", value: record.provider)
+                CopyValueRow(title: "OTP", value: record.otp)
+                Picker("Trạng thái", selection: $record.status) {
+                    ForEach(AccountStatus.allCases) { Text($0.rawValue).tag($0) }
+                }.onChange(of: record.status) { _ in onUpdate(record) }
             }
+            Section("Ghi chú") { TextField("Ghi chú", text: $record.note, axis: .vertical).onChange(of: record.note) { _ in onUpdate(record) } }
             Section {
-                Text("Thông tin được lưu cục bộ trên thiết bị. Chỉ nhập và sử dụng số điện thoại từ nhà cung cấp hợp pháp mà bạn có quyền sử dụng.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Button("Chỉnh sửa hồ sơ") { editing = true }
+                Button("Xóa hồ sơ", role: .destructive, action: onDelete)
             }
         }
-        .navigationTitle("Chi tiết")
+        .navigationTitle("Chi tiết hồ sơ")
+        .sheet(isPresented: $editing) {
+            AccountEditExistingView(record: record) { record = $0; onUpdate($0) }
+        }
     }
 }
 
-struct CopyRow: View {
-    let title: String
-    let value: String
-    var sensitive = false
-    @State private var revealed = false
+struct AccountEditExistingView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var record: AccountRecord
+    var onSave: (AccountRecord) -> Void
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Email", text: $record.email).textInputAutocapitalization(.never)
+                SecureField("Mật khẩu", text: $record.password)
+                TextField("Số điện thoại", text: $record.phone)
+                TextField("Nhà cung cấp", text: $record.provider)
+                TextField("OTP", text: $record.otp)
+                Picker("Trạng thái", selection: $record.status) { ForEach(AccountStatus.allCases) { Text($0.rawValue).tag($0) } }
+                TextField("Ghi chú", text: $record.note, axis: .vertical)
+            }
+            .navigationTitle("Chỉnh sửa")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Hủy") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Lưu") { onSave(record); dismiss() } }
+            }
+        }
+    }
+}
 
+struct CopyValueRow: View {
+    let title: String; let value: String
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(sensitive && !revealed ? String(repeating: "•", count: min(value.count, 14)) : (value.isEmpty ? "Chưa nhập" : value))
-                    .textSelection(.enabled)
+                Text(value.isEmpty ? "Chưa nhập" : value).textSelection(.enabled)
             }
             Spacer()
-            if sensitive {
-                Button(revealed ? "Ẩn" : "Hiện") { revealed.toggle() }
-                    .font(.caption)
+            Button { UIPasteboard.general.string = value } label: { Image(systemName: "doc.on.doc") }.disabled(value.isEmpty)
+        }
+    }
+}
+
+struct SMSCenterView: View {
+    @ObservedObject var store: AccountStore
+    @State private var phone = ""
+    @State private var provider = ""
+    @State private var otp = ""
+    @State private var message = ""
+    @State private var selectedAccount: UUID?
+    @State private var showNotice = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Kết nối nhà cung cấp") {
+                    LabeledContent("Nhà cung cấp", value: store.providerName.isEmpty ? "Chưa cấu hình" : store.providerName)
+                    Text("Trung tâm này hiện hỗ trợ ghi nhận OTP do bạn nhận được. Kết nối tự động sẽ được bật sau khi có tài liệu API và thông tin tích hợp chính thức.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Ghi nhận SMS / OTP") {
+                    Picker("Gắn với tài khoản", selection: $selectedAccount) {
+                        Text("Không chọn").tag(Optional<UUID>.none)
+                        ForEach(store.records) { record in Text(record.email).tag(Optional(record.id)) }
+                    }
+                    TextField("Số điện thoại", text: $phone).keyboardType(.phonePad)
+                    TextField("Nhà cung cấp", text: $provider)
+                    TextField("Mã OTP nhận được", text: $otp).keyboardType(.numberPad)
+                    TextField("Nội dung SMS (tùy chọn)", text: $message, axis: .vertical).lineLimit(2...4)
+                    Button("Lưu OTP vào hồ sơ") {
+                        guard let id = selectedAccount, var record = store.records.first(where: { $0.id == id }) else {
+                            showNotice = true; return
+                        }
+                        record.phone = phone
+                        record.provider = provider
+                        record.otp = otp
+                        record.status = .waiting
+                        record.note = message.isEmpty ? record.note : message
+                        store.update(record)
+                        otp = ""; message = ""
+                    }
+                    .disabled(otp.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Section("Tình trạng") {
+                    Label("Chưa kết nối SMS API", systemImage: "wifi.slash").foregroundStyle(.orange)
+                    Text("Không có số điện thoại thử nghiệm giả hoặc OTP ngẫu nhiên trong bản này. Mã OTP phải đến từ số và dịch vụ bạn có quyền sử dụng.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            Button {
-                UIPasteboard.general.string = value
-            } label: {
-                Image(systemName: "doc.on.doc")
-            }
-            .disabled(value.isEmpty)
+            .navigationTitle("SMS & OTP")
+            .alert("Chọn tài khoản trước", isPresented: $showNotice) { Button("Đã hiểu", role: .cancel) {} } message: { Text("Hãy chọn hồ sơ muốn lưu mã OTP.") }
         }
     }
 }
