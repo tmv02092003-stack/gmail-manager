@@ -155,7 +155,7 @@ trong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
         NavigationStack {
             List {
                 if filtered.isEmpty {
-                    ContentUnavailableView("Chưa có hồ sơ", systemImage: "tray", description: Text("Nhấn dấu + để thêm hồ sơ tài khoản."))
+                    VStack(spacing: 10) { Image(systemName: "tray").font(.largeTitle).foregroundStyle(.secondary); Text("Chưa có hồ sơ").font(.headline); Text("Nhấn dấu + để thêm hồ sơ tài khoản.").font(.subheadline).foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else {
                     ForEach(filtered) { record in
                         NavigationLink {
@@ -181,8 +181,8 @@ trong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
             .searchable(text: $search, prompt: "Tìm email, số điện thoại...")
             .navigationTitle("Tài khoản")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button { showingAdd = true } label: { Image(systemName: "plus") } }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarTrailing) { Button { showingAdd = true } label: { Image(systemName: "plus") } }
+                ToolbarItem(placement: .navigationBarLeading) {
                     ShareLink(item: store.csv) { Image(systemName: "square.and.arrow.up") }
                         .disabled(store.records.isEmpty)
                 }
@@ -211,7 +211,7 @@ trong một nơi").font(.system(size: 28, weight: .bold, design: .rounded))
                 Section("Ứng dụng") {
                     LabeledContent("Phiên bản", value: "1.0")
                     LabeledContent("Lưu trữ", value: "Trên thiết bị")
-                    Button("Mở Gmail", systemImage: "envelope") { openGmail() }
+                    Button(action: openGmail) { Label("Mở Gmail", systemImage: "envelope") }
                     Button("Xóa toàn bộ hồ sơ", role: .destructive) { store.records = [] }
                 }
             }
