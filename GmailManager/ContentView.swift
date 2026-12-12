@@ -381,13 +381,30 @@ struct AccountEditorView: View {
     @State private var status: AccountStatus = .planned
     @State private var note = ""
 
+    private static func makeStrongPassword() -> String {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        return "Gm!" + String(raw.prefix(17)) + "9#"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Thông tin đăng nhập") {
                     TextField("Email / tên tài khoản", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
                     SecureField("Mật khẩu (nếu cần lưu)", text: $password)
-                    Text("Mật khẩu đang được lưu trong dữ liệu ứng dụng trên thiết bị. Không dùng lại mật khẩu quan trọng.")
+                    HStack {
+                        Button {
+                            password = Self.makeStrongPassword()
+                        } label: {
+                            Label("Tạo mật khẩu ngẫu nhiên", systemImage: "key.fill")
+                        }
+                        Spacer()
+                        if !password.isEmpty {
+                            Button("Sao chép") { UIPasteboard.general.string = password }
+                        }
+                    }
+                    Text("Bạn có thể tự nhập hoặc tạo mật khẩu ngẫu nhiên. Hãy lưu lại ở nơi an toàn; bản hiện tại lưu dữ liệu trên thiết bị.")
+                        .font(.caption).foregroundStyle(.secondary)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Thông tin xác minh") {
